@@ -14,7 +14,8 @@ use crate::download::{
     read_cached_release_info,
 };
 use crate::export::{
-    export_amplicons_fasta, export_coverage_csv, export_hits_delimited, export_missed_csv,
+    Table, export_amplicons_fasta, export_coverage_csv, export_hits_delimited, export_missed_csv,
+    export_xlsx,
 };
 use crate::fasta::{AlleleDatabase, parse_query_tokens};
 use crate::iupac::{
@@ -1213,28 +1214,7 @@ impl HlaPrimerApp {
                     ui.label(RichText::new(format!("{source_label} • {elapsed} ms")).weak());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("Export ▾", |ui| { ui.label("All rows");
-                            if ui.button("Matched Hits (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_hits(None,',');
-                            }
-                            if ui.button("Matched Hits (.tsv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_hits(None,'\t');
-                            }
-                            if ui.button("Missed Alleles (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_missed(None,);
-                            }
-                            if ui.button("Locus Coverage (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_coverage(None,);
-                            }
-                            if ui.button("Amplicon Sequences (.fasta)").clicked() {
-                                ui.close_menu();
-                                self.do_export_fasta(None,);
-                            }
-                        });
+                        self.export_menu(ui);
                     });
                 });
 
@@ -1300,35 +1280,7 @@ impl HlaPrimerApp {
             ui.separator();
 
             if self.indices_dirty {self.rebuild_sorted_indices();}
-            let (visible,total)=match self.active_tab {
-                ActiveTab::Matches=>(&self.filtered_hit_indices,hit_cnt),
-                ActiveTab::Coverage=>(&self.filtered_coverage_indices,locus_cnt),
-                ActiveTab::Missed=>(&self.filtered_miss_indices,miss_cnt),
-            };
-            let checked=&mut self.checked[self.active_tab as usize];
-            let count=if checked.is_empty(){0}else{visible.iter().filter(|i|checked.contains(i)).count()};
-            let mut action=None;
-            ui.horizontal_wrapped(|ui|{
-                ui.label(format!("Showing {} of {} • {} checked in view",visible.len(),total,count));
-                for (selected,label,n) in [(false,"Export visible",visible.len()),(true,"Export checked",count)] {
-                    ui.add_enabled_ui(n>0,|ui|{
-                        ui.menu_button(label,|ui|{
-                            let formats:&[_]=if self.active_tab==ActiveTab::Matches {&["CSV","TSV","FASTA"]}else{&["CSV"]};
-                            for &format in formats {if ui.button(format).clicked(){ action=Some((selected,format));ui.close_menu(); }}
-                        });
-                    });
-                }
-                if !checked.is_empty() && ui.small_button("Clear checks").clicked(){checked.clear();}
-            });
-            if let Some((selected,format))=action {
-                let ids:Vec<_>=visible.iter().copied().filter(|i| !selected || checked.contains(i)).collect();
-                match self.active_tab {
-                    ActiveTab::Coverage=>self.do_export_coverage(Some(&ids)),
-                    ActiveTab::Missed=>self.do_export_missed(Some(&ids)),
-                    ActiveTab::Matches if format=="FASTA"=>self.do_export_fasta(Some(&ids)),
-                    ActiveTab::Matches=>self.do_export_hits(Some(&ids),if format=="TSV"{'\t'}else{','}),
-                }
-            }
+            self.scoped_exports(ui,hit_cnt,locus_cnt,miss_cnt);
 
             // Reserve bottom inspector space when a hit is selected on the Matches tab
             let show_inspector =
@@ -1801,6 +1753,137 @@ impl HlaPrimerApp {
         }
         if close_inspector {
             self.selected_hit_idx = None;
+        }
+    }
+
+    fn export_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Export ▾", |ui| {
+            ui.label("All rows");
+            if ui.button("Matched Hits (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_hits(None, ',');
+            }
+            if ui.button("Matched Hits (.tsv)").clicked() {
+                ui.close_menu();
+                self.do_export_hits(None, '\t');
+            }
+            if ui.button("Missed Alleles (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_missed(None);
+            }
+            if ui.button("Locus Coverage (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_coverage(None);
+            }
+            for (label, table) in [
+                ("Matched Hits (.xlsx)", Table::Hits),
+                ("Missed Alleles (.xlsx)", Table::Missed),
+                ("Locus Coverage (.xlsx)", Table::Coverage),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.close_menu();
+                    self.do_export_xlsx(table, None);
+                }
+            }
+            if ui.button("Amplicon Sequences (.fasta)").clicked() {
+                ui.close_menu();
+                self.do_export_fasta(None);
+            }
+        });
+    }
+
+    fn scoped_exports(
+        &mut self,
+        ui: &mut egui::Ui,
+        hit_cnt: usize,
+        locus_cnt: usize,
+        miss_cnt: usize,
+    ) {
+        let (visible, total) = match self.active_tab {
+            ActiveTab::Matches => (&self.filtered_hit_indices, hit_cnt),
+            ActiveTab::Coverage => (&self.filtered_coverage_indices, locus_cnt),
+            ActiveTab::Missed => (&self.filtered_miss_indices, miss_cnt),
+        };
+        let checked = &mut self.checked[self.active_tab as usize];
+        let count = if checked.is_empty() {
+            0
+        } else {
+            visible.iter().filter(|i| checked.contains(i)).count()
+        };
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Showing {} of {} • {} checked in view",
+                visible.len(),
+                total,
+                count
+            ));
+            for (selected, label, n) in [
+                (false, "Export visible", visible.len()),
+                (true, "Export checked", count),
+            ] {
+                ui.add_enabled_ui(n > 0, |ui| {
+                    ui.menu_button(label, |ui| {
+                        let formats: &[_] = if self.active_tab == ActiveTab::Matches {
+                            &["CSV", "TSV", "XLSX", "FASTA"]
+                        } else {
+                            &["CSV", "XLSX"]
+                        };
+                        for &format in formats {
+                            if ui.button(format).clicked() {
+                                action = Some((selected, format));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
+            }
+            if !checked.is_empty() && ui.small_button("Clear checks").clicked() {
+                checked.clear();
+            }
+        });
+        if let Some((selected, format)) = action {
+            let ids: Vec<_> = visible
+                .iter()
+                .copied()
+                .filter(|i| !selected || checked.contains(i))
+                .collect();
+            if format == "XLSX" {
+                let table = match self.active_tab {
+                    ActiveTab::Matches => Table::Hits,
+                    ActiveTab::Missed => Table::Missed,
+                    ActiveTab::Coverage => Table::Coverage,
+                };
+                self.do_export_xlsx(table, Some(&ids));
+            } else {
+                match self.active_tab {
+                    ActiveTab::Coverage => self.do_export_coverage(Some(&ids)),
+                    ActiveTab::Missed => self.do_export_missed(Some(&ids)),
+                    ActiveTab::Matches if format == "FASTA" => self.do_export_fasta(Some(&ids)),
+                    ActiveTab::Matches => {
+                        self.do_export_hits(Some(&ids), if format == "TSV" { '\t' } else { ',' })
+                    }
+                }
+            }
+        }
+    }
+
+    fn do_export_xlsx(&mut self, table: Table, indices: Option<&[usize]>) {
+        let Some(res) = &self.results else { return };
+        let name = match table {
+            Table::Hits => "hla_pcr_hits.xlsx",
+            Table::Missed => "hla_pcr_missed.xlsx",
+            Table::Coverage => "hla_pcr_coverage.xlsx",
+        };
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(name)
+            .add_filter("Excel workbook", &["xlsx"])
+            .save_file()
+        {
+            match export_xlsx(&path, table, res, indices) {
+                Ok(n) => self.status_msg = Some(format!("Exported {n} rows to {}", path.display())),
+                Err(e) => self.error_msg = Some(e),
+            }
         }
     }
 

@@ -1,10 +1,192 @@
-//! CSV, TSV, coverage summary, and amplicon FASTA export utilities.
+//! CSV, TSV, Excel, coverage summary, and amplicon FASTA export utilities.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
+use rust_xlsxwriter::{Format, Workbook, XlsxError};
+
+use crate::iupac::{bases_match, encode_primer};
 use crate::matcher::MatchResults;
+
+struct Templates {
+    forward: Vec<u8>,
+    reverse: Vec<u8>,
+}
+
+impl Templates {
+    fn new(results: &MatchResults) -> Self {
+        Self {
+            forward: encode_primer(&results.fwd_primer_used),
+            reverse: encode_primer(&results.rev_motif_used),
+        }
+    }
+
+    fn marked(&self, h: &crate::matcher::AmpliconHit) -> [String; 2] {
+        [
+            mark_mismatches(&h.fwd_template, &self.forward),
+            mark_mismatches(&h.rev_template, &self.reverse),
+        ]
+    }
+}
+
+// Both templates and the recorded search motifs are in sense-strand order.
+fn mark_mismatches(template: &str, masks: &[u8]) -> String {
+    debug_assert_eq!(template.len(), masks.len());
+    template
+        .bytes()
+        .zip(masks)
+        .map(|(base, &mask)| {
+            (if bases_match(base, mask) {
+                base.to_ascii_uppercase()
+            } else {
+                base.to_ascii_lowercase()
+            }) as char
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy)]
+pub enum Table {
+    Hits,
+    Missed,
+    Coverage,
+}
+
+impl Table {
+    fn headers(self) -> &'static [&'static str] {
+        match self {
+            Self::Hits => &[
+                "Allele",
+                "Accession",
+                "Locus",
+                "Start",
+                "End",
+                "Length",
+                "FwdMismatches",
+                "RevMismatches",
+                "TotalMismatches",
+                "FwdTemplate",
+                "RevTemplate",
+            ],
+            Self::Missed => &[
+                "Allele",
+                "Accession",
+                "Locus",
+                "Reason",
+                "FwdBindingSites",
+                "RevBindingSites",
+            ],
+            Self::Coverage => &[
+                "Locus",
+                "MatchedAlleles",
+                "MissedAlleles",
+                "TotalAlleles",
+                "CoveragePct",
+            ],
+        }
+    }
+}
+
+fn workbook(
+    table: Table,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<(Workbook, usize), XlsxError> {
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet();
+    let headers = table.headers();
+    let title = match table {
+        Table::Hits => "Matched Hits",
+        Table::Missed => "Missed Alleles",
+        Table::Coverage => "Locus Coverage",
+    };
+    sheet.set_name(title)?;
+    let header = Format::new()
+        .set_bold()
+        .set_font_color(0xFFFFFF)
+        .set_background_color(0x205072);
+    sheet.write_row_with_format(0, 0, headers.iter().copied(), &header)?;
+    sheet.set_freeze_panes(1, 0)?;
+    for (col, &name) in headers.iter().enumerate() {
+        let width = match name {
+            "FwdTemplate" | "RevTemplate" => 36,
+            "Allele" => 30,
+            "Reason" => 50,
+            _ => 20,
+        };
+        sheet.set_column_width(col as u16, width)?;
+    }
+    let mut row = 0u32;
+    match table {
+        Table::Hits => {
+            let templates = Templates::new(results);
+            let mono = Format::new().set_font_name("Consolas");
+            for h in rows(&results.hits, indices) {
+                row += 1;
+                sheet.write_row(row, 0, [&h.allele, &h.accession, &h.locus])?;
+                sheet.write_row(
+                    row,
+                    3,
+                    [
+                        h.start,
+                        h.end,
+                        h.length,
+                        h.fwd_mismatches,
+                        h.rev_mismatches,
+                        h.fwd_mismatches + h.rev_mismatches,
+                    ]
+                    .map(|n| n as f64),
+                )?;
+                sheet.write_row_with_format(row, 9, templates.marked(h), &mono)?;
+            }
+        }
+        Table::Missed => {
+            for m in rows(&results.missed, indices) {
+                row += 1;
+                sheet.write_row(
+                    row,
+                    0,
+                    [&m.allele, &m.accession, &m.locus, &m.reason.label()],
+                )?;
+                sheet.write_row(row, 4, [m.fwd_hits as f64, m.rev_hits as f64])?;
+            }
+        }
+        Table::Coverage => {
+            let pct = Format::new().set_num_format("0.00");
+            for c in rows(&results.locus_coverage, indices) {
+                row += 1;
+                sheet.write_string(row, 0, &c.locus)?;
+                sheet.write_row(
+                    row,
+                    1,
+                    [
+                        c.matched_alleles as f64,
+                        c.missed_alleles as f64,
+                        c.total_alleles as f64,
+                    ],
+                )?;
+                sheet.write_number_with_format(row, 4, c.coverage_pct, &pct)?;
+            }
+        }
+    }
+    if row > 0 {
+        sheet.autofilter(0, 0, row, headers.len() as u16 - 1)?;
+    }
+    Ok((book, row as usize))
+}
+
+pub fn export_xlsx(
+    path: &Path,
+    table: Table,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
+    let (mut book, count) = workbook(table, results, indices).map_err(|e| e.to_string())?;
+    book.save(path)
+        .map_err(|e| format!("Failed to save {}: {e}", path.display()))?;
+    Ok(count)
+}
 
 fn rows<'a, T>(
     items: &'a [T],
@@ -28,14 +210,11 @@ fn write_hits_delimited<W: Write>(
     indices: Option<&[usize]>,
     sep: char,
 ) -> Result<usize, String> {
-    writeln!(
-        w,
-        "Allele{s}Accession{s}Locus{s}Start{s}End{s}Length{s}FwdMismatches{s}RevMismatches{s}TotalMismatches{s}FwdTemplate{s}RevTemplate",
-        s = sep
-    )
-    .map_err(|e| format!("Write error: {e}"))?;
-
+    writeln!(w, "{}", Table::Hits.headers().join(&sep.to_string()))
+        .map_err(|e| format!("Write error: {e}"))?;
+    let templates = Templates::new(results);
     for h in rows(&results.hits, indices) {
+        let [forward, reverse] = templates.marked(h);
         writeln!(
             w,
             "{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}",
@@ -48,8 +227,8 @@ fn write_hits_delimited<W: Write>(
             h.fwd_mismatches,
             h.rev_mismatches,
             h.fwd_mismatches + h.rev_mismatches,
-            escape_field(&h.fwd_template, sep),
-            escape_field(&h.rev_template, sep),
+            forward,
+            reverse,
             s = sep
         )
         .map_err(|e| format!("Write error: {e}"))?;
@@ -76,11 +255,8 @@ fn write_missed_csv<W: Write>(
     results: &MatchResults,
     indices: Option<&[usize]>,
 ) -> Result<usize, String> {
-    writeln!(
-        w,
-        "Allele,Accession,Locus,Reason,FwdBindingSites,RevBindingSites"
-    )
-    .map_err(|e| format!("Write error: {e}"))?;
+    writeln!(w, "{}", Table::Missed.headers().join(","))
+        .map_err(|e| format!("Write error: {e}"))?;
 
     for m in rows(&results.missed, indices) {
         writeln!(
@@ -116,11 +292,8 @@ fn write_coverage_csv<W: Write>(
     results: &MatchResults,
     indices: Option<&[usize]>,
 ) -> Result<usize, String> {
-    writeln!(
-        w,
-        "Locus,MatchedAlleles,MissedAlleles,TotalAlleles,CoveragePct"
-    )
-    .map_err(|e| format!("Write error: {e}"))?;
+    writeln!(w, "{}", Table::Coverage.headers().join(","))
+        .map_err(|e| format!("Write error: {e}"))?;
 
     for c in rows(&results.locus_coverage, indices) {
         writeln!(
@@ -244,6 +417,72 @@ TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
             product_size_max: -1,
         };
         run_match(db, &params).unwrap()
+    }
+
+    fn mixed_case_results() -> MatchResults {
+        let mut res = sample_results();
+        let hit = &mut res.hits[1];
+        hit.fwd_template.replace_range(..1, "C");
+        hit.rev_template.replace_range(9.., "T");
+        hit.fwd_mismatches = 1;
+        hit.rev_mismatches = 1;
+        res
+    }
+
+    #[test]
+    fn mismatch_case_uses_recorded_motifs() {
+        let mut res = mixed_case_results();
+        res.params.primer_fwd.clear();
+        res.params.primer_rvs.clear();
+        for sep in [',', '\t'] {
+            let mut out = Vec::new();
+            write_hits_delimited(&mut out, &res, Some(&[1]), sep).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            assert!(
+                text.lines()
+                    .nth(1)
+                    .unwrap()
+                    .ends_with(&format!("cTGGCCGTCA{sep}CTGGTCCCAt"))
+            );
+        }
+        assert_eq!(mark_mismatches("AGCT", &encode_primer("RRRR")), "AGct");
+        assert_eq!(res.hits[1].fwd_template, "CTGGCCGTCA");
+    }
+
+    #[test]
+    fn workbooks_keep_scoped_rows_and_types() {
+        use std::io::Read;
+        let res = mixed_case_results();
+        for (table, indices, expected, value) in [
+            (Table::Hits, &[1][..], "cTGGCCGTCA", "2"),
+            (Table::Coverage, &[1][..], "CustomSeq", "100"),
+            (Table::Missed, &[0][..], "Neither primer bound", "0"),
+        ] {
+            let (mut book, n) = workbook(table, &res, Some(indices)).unwrap();
+            assert_eq!(n, 1);
+            let bytes = book.save_to_buffer().unwrap();
+            let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+            let mut strings = String::new();
+            zip.by_name("xl/sharedStrings.xml")
+                .unwrap()
+                .read_to_string(&mut strings)
+                .unwrap();
+            assert!(strings.contains(expected));
+            if matches!(table, Table::Hits) {
+                assert!(strings.contains("CTGGTCCCAt"));
+                assert!(!strings.contains("A*01:01"));
+            }
+            let mut sheet = String::new();
+            zip.by_name("xl/worksheets/sheet1.xml")
+                .unwrap()
+                .read_to_string(&mut sheet)
+                .unwrap();
+            assert!(sheet.contains(&format!("<v>{value}</v>")));
+            assert!(sheet.contains("<autoFilter"));
+            assert!(sheet.contains("state=\"frozen\""));
+            assert_eq!(sheet.matches("<row ").count(), 2);
+        }
+        assert_eq!(workbook(Table::Hits, &res, Some(&[])).unwrap().1, 0);
     }
 
     #[test]
