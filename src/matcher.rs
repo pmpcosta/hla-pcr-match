@@ -13,7 +13,8 @@ use crate::iupac::{bases_match, clean_and_validate_primer, encode_primer, revers
 /// highly degenerate or repetitive primers.
 pub const MAX_AMPLICONS_PER_ALLELE: usize = 64;
 
-#[derive(Debug, Clone)]
+/// Original form inputs retained with each saved run.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct MatchParams {
     pub query: String,
     pub primer_fwd: String,
@@ -45,7 +46,7 @@ impl Default for MatchParams {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct AmpliconHit {
     pub allele_index: usize,
     pub allele: String,
@@ -65,7 +66,7 @@ pub struct AmpliconHit {
     pub rev_template: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub enum MissReason {
     NeitherPrimerBound,
     ForwardNotBound,
@@ -109,7 +110,7 @@ impl MissReason {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct MissedAllele {
     pub allele: String,
     pub accession: String,
@@ -119,7 +120,7 @@ pub struct MissedAllele {
     pub rev_hits: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct LocusCoverage {
     pub locus: String,
     pub total_alleles: usize,
@@ -128,8 +129,9 @@ pub struct LocusCoverage {
     pub coverage_pct: f64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct MatchResults {
+    pub params: Box<MatchParams>,
     /// Database snapshot these results were computed against (keeps `allele_index` valid).
     pub db: Arc<AlleleDatabase>,
     pub hits: Vec<AmpliconHit>,
@@ -466,6 +468,7 @@ pub fn run_match(db: Arc<AlleleDatabase>, params: &MatchParams) -> Result<MatchR
         .collect();
 
     Ok(MatchResults {
+        params: Box::new(params.clone()),
         db,
         hits,
         missed,
