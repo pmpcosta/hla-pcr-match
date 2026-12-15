@@ -14,7 +14,8 @@ use crate::download::{
     read_cached_release_info,
 };
 use crate::export::{
-    export_amplicons_fasta, export_coverage_csv, export_hits_delimited, export_missed_csv,
+    Table, export_amplicons_fasta, export_coverage_csv, export_hits_delimited, export_missed_csv,
+    export_xlsx,
 };
 use crate::fasta::{AlleleDatabase, parse_query_tokens};
 use crate::iupac::{
@@ -181,6 +182,7 @@ pub struct HlaPrimerApp {
     // Results & view state
     results: Option<MatchResults>,
     active_tab: ActiveTab,
+    checked: [std::collections::HashSet<usize>; 3],
     filter_text: String,
     selected_hit_idx: Option<usize>,
     hit_sort_col: HitSortCol,
@@ -237,6 +239,7 @@ impl HlaPrimerApp {
 
             results: None,
             active_tab: ActiveTab::Matches,
+            checked: Default::default(),
             filter_text: String::new(),
             selected_hit_idx: None,
             hit_sort_col: HitSortCol::Allele,
@@ -378,6 +381,30 @@ impl HlaPrimerApp {
         });
     }
 
+    fn form_matches(&self, p: &MatchParams) -> bool {
+        self.query == p.query
+            && self.primer_fwd == p.primer_fwd
+            && self.primer_rvs == p.primer_rvs
+            && self.end_identity == p.end_identity
+            && self.max_mismatch == p.max_mismatch
+            && self.flip_reverse == p.flip_reverse
+            && self.product_size_min == p.product_size_min
+            && self.product_size_max == p.product_size_max
+    }
+
+    fn form_params(&self) -> MatchParams {
+        MatchParams {
+            query: self.query.clone(),
+            primer_fwd: self.primer_fwd.clone(),
+            primer_rvs: self.primer_rvs.clone(),
+            end_identity: self.end_identity,
+            max_mismatch: self.max_mismatch,
+            flip_reverse: self.flip_reverse,
+            product_size_min: self.product_size_min,
+            product_size_max: self.product_size_max,
+        }
+    }
+
     fn start_match(&mut self, ctx: egui::Context) {
         if self.is_busy() {
             return;
@@ -390,17 +417,7 @@ impl HlaPrimerApp {
             return;
         };
 
-        let params = MatchParams {
-            query: self.query.clone(),
-            primer_fwd: self.primer_fwd.clone(),
-            primer_rvs: self.primer_rvs.clone(),
-            end_identity: self.end_identity,
-            max_mismatch: self.max_mismatch,
-            flip_reverse: self.flip_reverse,
-            product_size_min: self.product_size_min,
-            product_size_max: self.product_size_max,
-        };
-
+        let params = self.form_params();
         self.matching_in_progress = true;
         self.error_msg = None;
         self.status_msg = Some("Running primer match...".to_string());
@@ -515,6 +532,7 @@ impl HlaPrimerApp {
                                 match_res.hits.len(),
                                 match_res.elapsed_ms
                             ));
+                            self.checked = Default::default();
                             self.results = Some(match_res);
                             self.selected_hit_idx = None;
                             self.indices_dirty = true;
@@ -607,6 +625,12 @@ impl HlaPrimerApp {
             ordered.then_with(|| ma.allele.cmp(&mb.allele))
         });
 
+        if self
+            .selected_hit_idx
+            .is_some_and(|i| !self.filtered_hit_indices.contains(&i))
+        {
+            self.selected_hit_idx = None;
+        }
         self.indices_dirty = false;
     }
 
@@ -1129,6 +1153,10 @@ impl HlaPrimerApp {
                 self.rebuild_sorted_indices();
             }
 
+            let run=self.results.as_ref().unwrap();
+            if !self.form_matches(&run.params) || !self.active_db().is_some_and(|db|Arc::ptr_eq(db,&run.db)) {
+                ui.colored_label(colors.warn,"Inputs or database changed. Results and exports still refer to the previous run.");
+            }
             // Summary metrics & export bar
             let (
                 matched_u,
@@ -1186,28 +1214,7 @@ impl HlaPrimerApp {
                     ui.label(RichText::new(format!("{source_label} • {elapsed} ms")).weak());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("Export ▾", |ui| {
-                            if ui.button("Matched Hits (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_hits(',');
-                            }
-                            if ui.button("Matched Hits (.tsv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_hits('\t');
-                            }
-                            if ui.button("Missed Alleles (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_missed();
-                            }
-                            if ui.button("Locus Coverage (.csv)").clicked() {
-                                ui.close_menu();
-                                self.do_export_coverage();
-                            }
-                            if ui.button("Amplicon Sequences (.fasta)").clicked() {
-                                ui.close_menu();
-                                self.do_export_fasta();
-                            }
-                        });
+                        self.export_menu(ui);
                     });
                 });
 
@@ -1271,6 +1278,9 @@ impl HlaPrimerApp {
             });
 
             ui.separator();
+
+            if self.indices_dirty {self.rebuild_sorted_indices();}
+            self.scoped_exports(ui,hit_cnt,locus_cnt,miss_cnt);
 
             // Reserve bottom inspector space when a hit is selected on the Matches tab
             let show_inspector =
@@ -1423,7 +1433,12 @@ impl HlaPrimerApp {
                     row.set_selected(is_selected);
 
                     row.col(|ui| {
-                        ui.monospace(&hit.allele);
+                        export_checkbox(
+                            ui,
+                            &mut self.checked[ActiveTab::Matches as usize],
+                            hit_idx,
+                            &hit.allele,
+                        );
                     });
                     row.col(|ui| {
                         ui.label(hit.start.to_string());
@@ -1503,9 +1518,15 @@ impl HlaPrimerApp {
             .body(|body| {
                 let count = self.filtered_coverage_indices.len();
                 body.rows(ROW_HEIGHT, count, |mut row| {
-                    let c = &res.locus_coverage[self.filtered_coverage_indices[row.index()]];
+                    let position = row.index();
+                    let c = &res.locus_coverage[self.filtered_coverage_indices[position]];
                     row.col(|ui| {
-                        ui.monospace(&c.locus);
+                        export_checkbox(
+                            ui,
+                            &mut self.checked[ActiveTab::Coverage as usize],
+                            self.filtered_coverage_indices[position],
+                            &c.locus,
+                        );
                     });
                     row.col(|ui| {
                         ui.label(format_num(c.matched_alleles));
@@ -1592,9 +1613,15 @@ impl HlaPrimerApp {
             .body(|body| {
                 let count = self.filtered_miss_indices.len();
                 body.rows(ROW_HEIGHT, count, |mut row| {
-                    let m = &res.missed[self.filtered_miss_indices[row.index()]];
+                    let position = row.index();
+                    let m = &res.missed[self.filtered_miss_indices[position]];
                     row.col(|ui| {
-                        ui.monospace(&m.allele);
+                        export_checkbox(
+                            ui,
+                            &mut self.checked[ActiveTab::Missed as usize],
+                            self.filtered_miss_indices[position],
+                            &m.allele,
+                        );
                     });
                     row.col(|ui| {
                         ui.monospace(&m.locus);
@@ -1729,7 +1756,138 @@ impl HlaPrimerApp {
         }
     }
 
-    fn do_export_hits(&mut self, sep: char) {
+    fn export_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button("Export ▾", |ui| {
+            ui.label("All rows");
+            if ui.button("Matched Hits (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_hits(None, ',');
+            }
+            if ui.button("Matched Hits (.tsv)").clicked() {
+                ui.close_menu();
+                self.do_export_hits(None, '\t');
+            }
+            if ui.button("Missed Alleles (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_missed(None);
+            }
+            if ui.button("Locus Coverage (.csv)").clicked() {
+                ui.close_menu();
+                self.do_export_coverage(None);
+            }
+            for (label, table) in [
+                ("Matched Hits (.xlsx)", Table::Hits),
+                ("Missed Alleles (.xlsx)", Table::Missed),
+                ("Locus Coverage (.xlsx)", Table::Coverage),
+            ] {
+                if ui.button(label).clicked() {
+                    ui.close_menu();
+                    self.do_export_xlsx(table, None);
+                }
+            }
+            if ui.button("Amplicon Sequences (.fasta)").clicked() {
+                ui.close_menu();
+                self.do_export_fasta(None);
+            }
+        });
+    }
+
+    fn scoped_exports(
+        &mut self,
+        ui: &mut egui::Ui,
+        hit_cnt: usize,
+        locus_cnt: usize,
+        miss_cnt: usize,
+    ) {
+        let (visible, total) = match self.active_tab {
+            ActiveTab::Matches => (&self.filtered_hit_indices, hit_cnt),
+            ActiveTab::Coverage => (&self.filtered_coverage_indices, locus_cnt),
+            ActiveTab::Missed => (&self.filtered_miss_indices, miss_cnt),
+        };
+        let checked = &mut self.checked[self.active_tab as usize];
+        let count = if checked.is_empty() {
+            0
+        } else {
+            visible.iter().filter(|i| checked.contains(i)).count()
+        };
+        let mut action = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Showing {} of {} • {} checked in view",
+                visible.len(),
+                total,
+                count
+            ));
+            for (selected, label, n) in [
+                (false, "Export visible", visible.len()),
+                (true, "Export checked", count),
+            ] {
+                ui.add_enabled_ui(n > 0, |ui| {
+                    ui.menu_button(label, |ui| {
+                        let formats: &[_] = if self.active_tab == ActiveTab::Matches {
+                            &["CSV", "TSV", "XLSX", "FASTA"]
+                        } else {
+                            &["CSV", "XLSX"]
+                        };
+                        for &format in formats {
+                            if ui.button(format).clicked() {
+                                action = Some((selected, format));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                });
+            }
+            if !checked.is_empty() && ui.small_button("Clear checks").clicked() {
+                checked.clear();
+            }
+        });
+        if let Some((selected, format)) = action {
+            let ids: Vec<_> = visible
+                .iter()
+                .copied()
+                .filter(|i| !selected || checked.contains(i))
+                .collect();
+            if format == "XLSX" {
+                let table = match self.active_tab {
+                    ActiveTab::Matches => Table::Hits,
+                    ActiveTab::Missed => Table::Missed,
+                    ActiveTab::Coverage => Table::Coverage,
+                };
+                self.do_export_xlsx(table, Some(&ids));
+            } else {
+                match self.active_tab {
+                    ActiveTab::Coverage => self.do_export_coverage(Some(&ids)),
+                    ActiveTab::Missed => self.do_export_missed(Some(&ids)),
+                    ActiveTab::Matches if format == "FASTA" => self.do_export_fasta(Some(&ids)),
+                    ActiveTab::Matches => {
+                        self.do_export_hits(Some(&ids), if format == "TSV" { '\t' } else { ',' })
+                    }
+                }
+            }
+        }
+    }
+
+    fn do_export_xlsx(&mut self, table: Table, indices: Option<&[usize]>) {
+        let Some(res) = &self.results else { return };
+        let name = match table {
+            Table::Hits => "hla_pcr_hits.xlsx",
+            Table::Missed => "hla_pcr_missed.xlsx",
+            Table::Coverage => "hla_pcr_coverage.xlsx",
+        };
+        if let Some(path) = rfd::FileDialog::new()
+            .set_file_name(name)
+            .add_filter("Excel workbook", &["xlsx"])
+            .save_file()
+        {
+            match export_xlsx(&path, table, res, indices) {
+                Ok(n) => self.status_msg = Some(format!("Exported {n} rows to {}", path.display())),
+                Err(e) => self.error_msg = Some(e),
+            }
+        }
+    }
+
+    fn do_export_hits(&mut self, indices: Option<&[usize]>, sep: char) {
         let Some(ref res) = self.results else { return };
         let (ext, name) = if sep == '\t' {
             ("tsv", "hla_pcr_hits.tsv")
@@ -1741,7 +1899,7 @@ impl HlaPrimerApp {
             .add_filter(ext.to_uppercase(), &[ext])
             .save_file()
         {
-            match export_hits_delimited(&path, res, sep) {
+            match export_hits_delimited(&path, res, indices, sep) {
                 Ok(n) => {
                     self.status_msg = Some(format!("Exported {n} hits to {}", path.display()));
                 }
@@ -1750,14 +1908,14 @@ impl HlaPrimerApp {
         }
     }
 
-    fn do_export_missed(&mut self) {
+    fn do_export_missed(&mut self, indices: Option<&[usize]>) {
         let Some(ref res) = self.results else { return };
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name("hla_pcr_missed.csv")
             .add_filter("CSV", &["csv"])
             .save_file()
         {
-            match export_missed_csv(&path, res) {
+            match export_missed_csv(&path, res, indices) {
                 Ok(n) => {
                     self.status_msg =
                         Some(format!("Exported {n} missed alleles to {}", path.display()));
@@ -1767,14 +1925,14 @@ impl HlaPrimerApp {
         }
     }
 
-    fn do_export_coverage(&mut self) {
+    fn do_export_coverage(&mut self, indices: Option<&[usize]>) {
         let Some(ref res) = self.results else { return };
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name("hla_pcr_coverage.csv")
             .add_filter("CSV", &["csv"])
             .save_file()
         {
-            match export_coverage_csv(&path, res) {
+            match export_coverage_csv(&path, res, indices) {
                 Ok(n) => {
                     self.status_msg =
                         Some(format!("Exported {n} locus rows to {}", path.display()));
@@ -1784,14 +1942,14 @@ impl HlaPrimerApp {
         }
     }
 
-    fn do_export_fasta(&mut self) {
+    fn do_export_fasta(&mut self, indices: Option<&[usize]>) {
         let Some(ref res) = self.results else { return };
         if let Some(path) = rfd::FileDialog::new()
             .set_file_name("hla_pcr_amplicons.fasta")
             .add_filter("FASTA", &["fasta", "fa"])
             .save_file()
         {
-            match export_amplicons_fasta(&path, res) {
+            match export_amplicons_fasta(&path, res, indices) {
                 Ok(n) => {
                     self.status_msg = Some(format!(
                         "Exported {n} amplicon sequences to {}",
@@ -1821,6 +1979,29 @@ impl eframe::App for HlaPrimerApp {
         self.render_form_panel(ctx);
         self.render_results_panel(ctx);
     }
+}
+
+fn export_checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut std::collections::HashSet<usize>,
+    index: usize,
+    label: &str,
+) {
+    ui.horizontal_centered(|ui| {
+        let mut value = checked.contains(&index);
+        if ui
+            .checkbox(&mut value, "")
+            .on_hover_text("Include in checked export")
+            .changed()
+        {
+            if value {
+                checked.insert(index);
+            } else {
+                checked.remove(&index);
+            }
+        }
+        ui.monospace(label);
+    });
 }
 
 fn help_icon(ui: &mut egui::Ui, tooltip: &str) {

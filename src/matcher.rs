@@ -130,6 +130,7 @@ pub struct LocusCoverage {
 
 #[derive(Debug, Clone)]
 pub struct MatchResults {
+    pub params: Box<MatchParams>,
     /// Database snapshot these results were computed against (keeps `allele_index` valid).
     pub db: Arc<AlleleDatabase>,
     pub hits: Vec<AmpliconHit>,
@@ -466,6 +467,7 @@ pub fn run_match(db: Arc<AlleleDatabase>, params: &MatchParams) -> Result<MatchR
         .collect();
 
     Ok(MatchResults {
+        params: Box::new(params.clone()),
         db,
         hits,
         missed,
