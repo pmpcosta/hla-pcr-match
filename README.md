@@ -20,6 +20,7 @@ A fast, standalone Rust desktop GUI for **in-silico PCR primer matching** agains
   - Parallelized 4-bit IUPAC bitmask matching (`rayon`) with virtualized, sortable, filterable tables (`egui_extras`)
   - Forward, reverse, and total mismatch counts per amplicon
   - Interactive color-coded **Binding Site Alignment Inspector** (3'-end identity bases highlighted in green, mismatches in red) + one-click **Copy Amplicon DNA**
+  - **Results dashboard** shows full-run coverage by locus and the breakdown of missed alleles. Click a bar to filter the tables. Reason filters apply only to Missed Alleles.
   - **Locus Coverage** breakdown (% of alleles amplified per locus)
   - **Missed Alleles** diagnostic tab showing why each allele failed (forward unbound, reverse unbound, neither bound, invalid orientation, or product size out of range)
   - Export **Matched Hits (`.csv` / `.tsv`)**, **Missed Alleles (`.csv`)**, **Locus Coverage (`.csv`)**, and **Amplicon Sequences (`.fasta`)**
