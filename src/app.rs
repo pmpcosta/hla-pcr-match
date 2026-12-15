@@ -1,5 +1,7 @@
 //! Native egui/eframe GUI for HLA Primer Match.
 
+mod dashboard;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,6 +195,7 @@ pub struct HlaPrimerApp {
     filtered_coverage_indices: Vec<usize>,
     filtered_miss_indices: Vec<usize>,
     indices_dirty: bool,
+    dashboard: dashboard::Dashboard,
     matches_scroll: TableScrollState,
     coverage_scroll: TableScrollState,
     missed_scroll: TableScrollState,
@@ -250,6 +253,7 @@ impl HlaPrimerApp {
             filtered_coverage_indices: Vec::new(),
             filtered_miss_indices: Vec::new(),
             indices_dirty: false,
+            dashboard: Default::default(),
             matches_scroll: TableScrollState::default(),
             coverage_scroll: TableScrollState::default(),
             missed_scroll: TableScrollState::default(),
@@ -525,6 +529,7 @@ impl HlaPrimerApp {
                     self.matching_in_progress = false;
                     match res {
                         Ok(match_res) => {
+                            self.dashboard.reset(&match_res);
                             self.status_msg = Some(format!(
                                 "Matched {}/{} alleles ({} amplicons) in {} ms.",
                                 match_res.matched_unique_alleles,
@@ -563,6 +568,14 @@ impl HlaPrimerApp {
             .iter()
             .enumerate()
             .filter(|(_, h)| {
+                if self
+                    .dashboard
+                    .filter
+                    .as_ref()
+                    .is_some_and(|f| !f.includes(&h.locus, None))
+                {
+                    return false;
+                }
                 needle.is_empty()
                     || contains_ascii_ci(&h.allele, &needle)
                     || contains_ascii_ci(&h.locus, &needle)
@@ -592,7 +605,13 @@ impl HlaPrimerApp {
             .locus_coverage
             .iter()
             .enumerate()
-            .filter(|(_, c)| needle.is_empty() || contains_ascii_ci(&c.locus, &needle))
+            .filter(|(_, c)| {
+                self.dashboard
+                    .filter
+                    .as_ref()
+                    .is_none_or(|f| f.includes(&c.locus, None))
+                    && (needle.is_empty() || contains_ascii_ci(&c.locus, &needle))
+            })
             .map(|(i, _)| i)
             .collect();
 
@@ -601,6 +620,14 @@ impl HlaPrimerApp {
             .iter()
             .enumerate()
             .filter(|(_, m)| {
+                if self
+                    .dashboard
+                    .filter
+                    .as_ref()
+                    .is_some_and(|f| !f.includes(&m.locus, Some(&m.reason)))
+                {
+                    return false;
+                }
                 needle.is_empty()
                     || contains_ascii_ci(&m.allele, &needle)
                     || contains_ascii_ci(&m.locus, &needle)
@@ -1149,6 +1176,7 @@ impl HlaPrimerApp {
                 return;
             }
 
+            self.dashboard_ui(ui);
             if self.indices_dirty {
                 self.rebuild_sorted_indices();
             }
