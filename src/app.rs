@@ -380,6 +380,17 @@ impl HlaPrimerApp {
         });
     }
 
+    fn form_matches(&self, p: &MatchParams) -> bool {
+        self.query == p.query
+            && self.primer_fwd == p.primer_fwd
+            && self.primer_rvs == p.primer_rvs
+            && self.end_identity == p.end_identity
+            && self.max_mismatch == p.max_mismatch
+            && self.flip_reverse == p.flip_reverse
+            && self.product_size_min == p.product_size_min
+            && self.product_size_max == p.product_size_max
+    }
+
     fn form_params(&self) -> MatchParams {
         MatchParams {
             query: self.query.clone(),
@@ -1142,7 +1153,7 @@ impl HlaPrimerApp {
             }
 
             let run=self.results.as_ref().unwrap();
-            if *run.params != self.form_params() || !self.active_db().is_some_and(|db|Arc::ptr_eq(db,&run.db)) {
+            if !self.form_matches(&run.params) || !self.active_db().is_some_and(|db|Arc::ptr_eq(db,&run.db)) {
                 ui.colored_label(colors.warn,"Inputs or database changed. Results and exports still refer to the previous run.");
             }
             // Summary metrics & export bar

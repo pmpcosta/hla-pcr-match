@@ -13,7 +13,7 @@ use crate::iupac::{bases_match, clean_and_validate_primer, encode_primer, revers
 /// highly degenerate or repetitive primers.
 pub const MAX_AMPLICONS_PER_ALLELE: usize = 64;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct MatchParams {
     pub query: String,
     pub primer_fwd: String,
