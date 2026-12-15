@@ -182,7 +182,6 @@ pub struct HlaPrimerApp {
 
     // Results & view state
     results: Option<MatchResults>,
-    dashboard: dashboard::Dashboard,
     active_tab: ActiveTab,
     filter_text: String,
     selected_hit_idx: Option<usize>,
@@ -194,6 +193,7 @@ pub struct HlaPrimerApp {
     filtered_coverage_indices: Vec<usize>,
     filtered_miss_indices: Vec<usize>,
     indices_dirty: bool,
+    dashboard: dashboard::Dashboard,
     matches_scroll: TableScrollState,
     coverage_scroll: TableScrollState,
     missed_scroll: TableScrollState,
@@ -239,7 +239,6 @@ impl HlaPrimerApp {
             matching_in_progress: false,
 
             results: None,
-            dashboard: Default::default(),
             active_tab: ActiveTab::Matches,
             filter_text: String::new(),
             selected_hit_idx: None,
@@ -251,6 +250,7 @@ impl HlaPrimerApp {
             filtered_coverage_indices: Vec::new(),
             filtered_miss_indices: Vec::new(),
             indices_dirty: false,
+            dashboard: Default::default(),
             matches_scroll: TableScrollState::default(),
             coverage_scroll: TableScrollState::default(),
             missed_scroll: TableScrollState::default(),
@@ -512,6 +512,7 @@ impl HlaPrimerApp {
                     self.matching_in_progress = false;
                     match res {
                         Ok(match_res) => {
+                            self.dashboard.reset(&match_res);
                             self.status_msg = Some(format!(
                                 "Matched {}/{} alleles ({} amplicons) in {} ms.",
                                 match_res.matched_unique_alleles,
@@ -519,7 +520,6 @@ impl HlaPrimerApp {
                                 match_res.hits.len(),
                                 match_res.elapsed_ms
                             ));
-                            self.dashboard.reset(&match_res);
                             self.results = Some(match_res);
                             self.selected_hit_idx = None;
                             self.indices_dirty = true;
