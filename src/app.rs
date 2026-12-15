@@ -19,6 +19,8 @@ use crate::export::{
     Table, export_amplicons_fasta, export_coverage_csv, export_hits_delimited, export_missed_csv,
     export_xlsx,
 };
+mod history;
+
 use crate::fasta::{AlleleDatabase, parse_query_tokens};
 use crate::iupac::{
     bases_match, clean_and_validate_primer, encode_primer, primer_degeneracy, reverse_complement,
@@ -150,7 +152,11 @@ enum BgEvent {
         seq_type: Option<SequenceType>,
         result: Result<Arc<AlleleDatabase>, String>,
     },
-    MatchFinished(Result<MatchResults, String>),
+    Saved(std::io::Result<()>),
+    MatchFinished {
+        res: Result<Arc<MatchResults>, String>,
+        reopened: bool,
+    },
 }
 
 pub struct HlaPrimerApp {
@@ -182,7 +188,8 @@ pub struct HlaPrimerApp {
     matching_in_progress: bool,
 
     // Results & view state
-    results: Option<MatchResults>,
+    history: history::History,
+    results: Option<Arc<MatchResults>>,
     active_tab: ActiveTab,
     checked: [std::collections::HashSet<usize>; 3],
     filter_text: String,
@@ -240,6 +247,7 @@ impl HlaPrimerApp {
             download_cancel: None,
             matching_in_progress: false,
 
+            history: Default::default(),
             results: None,
             active_tab: ActiveTab::Matches,
             checked: Default::default(),
@@ -296,7 +304,10 @@ impl HlaPrimerApp {
     }
 
     fn is_busy(&self) -> bool {
-        self.loading_db || self.download_progress.is_some() || self.matching_in_progress
+        self.history.busy
+            || self.loading_db
+            || self.download_progress.is_some()
+            || self.matching_in_progress
     }
 
     fn start_load_cached_db(&mut self, seq_type: SequenceType, ctx: egui::Context) {
@@ -312,7 +323,11 @@ impl HlaPrimerApp {
         self.status_msg = Some(format!("Loading {}...", seq_type.label()));
 
         let tx = self.bg_tx.clone();
-        let label = format!("IMGT/HLA {}", seq_type.label());
+        let label = format!(
+            "IMGT/HLA {} • {}",
+            seq_type.label(),
+            read_cached_release_info(seq_type).display()
+        );
 
         thread::spawn(move || {
             let res = AlleleDatabase::load_from_path(&path, label).map(Arc::new);
@@ -436,8 +451,11 @@ impl HlaPrimerApp {
         let tx = self.bg_tx.clone();
 
         thread::spawn(move || {
-            let res = run_match(db, &params);
-            let _ = tx.send(BgEvent::MatchFinished(res));
+            let res = run_match(db, &params).map(Arc::new);
+            let _ = tx.send(BgEvent::MatchFinished {
+                res,
+                reopened: false,
+            });
             ctx.request_repaint();
         });
     }
@@ -525,7 +543,11 @@ impl HlaPrimerApp {
                         }
                     }
                 }
-                BgEvent::MatchFinished(res) => {
+                BgEvent::Saved(result) => self.saved(result),
+                BgEvent::MatchFinished { res, reopened } => {
+                    if reopened {
+                        self.reopened(&res);
+                    }
                     self.matching_in_progress = false;
                     match res {
                         Ok(match_res) => {
@@ -725,6 +747,7 @@ impl HlaPrimerApp {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.history_button(ui);
                     let theme_label = if self.dark_mode { "Light" } else { "Dark" };
                     if ui.button(theme_label).clicked() {
                         self.dark_mode = !self.dark_mode;
@@ -2006,6 +2029,7 @@ impl eframe::App for HlaPrimerApp {
 
         self.render_form_panel(ctx);
         self.render_results_panel(ctx);
+        self.history_window(ctx);
     }
 }
 

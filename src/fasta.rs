@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct AlleleRecord {
     /// Accession ID if present (e.g. "HLA:HLA00001")
     pub accession: String,
@@ -23,7 +23,7 @@ pub struct AlleleRecord {
     pub sequence: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Default)]
 pub struct AlleleDatabase {
     pub source_label: String,
     pub records: Vec<AlleleRecord>,
