@@ -13,7 +13,7 @@ use crate::iupac::{bases_match, clean_and_validate_primer, encode_primer, revers
 /// highly degenerate or repetitive primers.
 pub const MAX_AMPLICONS_PER_ALLELE: usize = 64;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MatchParams {
     pub query: String,
     pub primer_fwd: String,
@@ -130,6 +130,7 @@ pub struct LocusCoverage {
 
 #[derive(Debug, Clone)]
 pub struct MatchResults {
+    pub params: Box<MatchParams>,
     /// Database snapshot these results were computed against (keeps `allele_index` valid).
     pub db: Arc<AlleleDatabase>,
     pub hits: Vec<AmpliconHit>,
@@ -466,6 +467,7 @@ pub fn run_match(db: Arc<AlleleDatabase>, params: &MatchParams) -> Result<MatchR
         .collect();
 
     Ok(MatchResults {
+        params: Box::new(params.clone()),
         db,
         hits,
         missed,

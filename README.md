@@ -22,6 +22,7 @@ A fast, standalone Rust desktop GUI for **in-silico PCR primer matching** agains
   - Interactive color-coded **Binding Site Alignment Inspector** (3'-end identity bases highlighted in green, mismatches in red) + one-click **Copy Amplicon DNA**
   - **Locus Coverage** breakdown (% of alleles amplified per locus)
   - **Missed Alleles** diagnostic tab showing why each allele failed (forward unbound, reverse unbound, neither bound, invalid orientation, or product size out of range)
+  - **Export visible** keeps the current table order. **Export checked** includes only checked rows still in view. The main Export menu always exports all rows. A warning identifies results from earlier inputs or a different database.
   - Export **Matched Hits (`.csv` / `.tsv`)**, **Missed Alleles (`.csv`)**, **Locus Coverage (`.csv`)**, and **Amplicon Sequences (`.fasta`)**
 
 ## Download

@@ -6,6 +6,14 @@ use std::path::Path;
 
 use crate::matcher::MatchResults;
 
+fn rows<'a, T>(
+    items: &'a [T],
+    indices: Option<&'a [usize]>,
+) -> impl ExactSizeIterator<Item = &'a T> {
+    (0..indices.map_or(items.len(), <[usize]>::len))
+        .map(move |i| &items[indices.map_or(i, |ids| ids[i])])
+}
+
 fn escape_field(value: &str, sep: char) -> String {
     if value.contains(sep) || value.contains('"') || value.contains('\n') || value.contains('\r') {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -17,6 +25,7 @@ fn escape_field(value: &str, sep: char) -> String {
 fn write_hits_delimited<W: Write>(
     w: &mut W,
     results: &MatchResults,
+    indices: Option<&[usize]>,
     sep: char,
 ) -> Result<usize, String> {
     writeln!(
@@ -26,7 +35,7 @@ fn write_hits_delimited<W: Write>(
     )
     .map_err(|e| format!("Write error: {e}"))?;
 
-    for h in &results.hits {
+    for h in rows(&results.hits, indices) {
         writeln!(
             w,
             "{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}{s}{}",
@@ -47,28 +56,33 @@ fn write_hits_delimited<W: Write>(
     }
 
     w.flush().map_err(|e| format!("Flush error: {e}"))?;
-    Ok(results.hits.len())
+    Ok(rows(&results.hits, indices).len())
 }
 
 pub fn export_hits_delimited(
     path: &Path,
     results: &MatchResults,
+    indices: Option<&[usize]>,
     sep: char,
 ) -> Result<usize, String> {
     let file =
         File::create(path).map_err(|e| format!("Failed to create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    write_hits_delimited(&mut w, results, sep)
+    write_hits_delimited(&mut w, results, indices, sep)
 }
 
-fn write_missed_csv<W: Write>(w: &mut W, results: &MatchResults) -> Result<usize, String> {
+fn write_missed_csv<W: Write>(
+    w: &mut W,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     writeln!(
         w,
         "Allele,Accession,Locus,Reason,FwdBindingSites,RevBindingSites"
     )
     .map_err(|e| format!("Write error: {e}"))?;
 
-    for m in &results.missed {
+    for m in rows(&results.missed, indices) {
         writeln!(
             w,
             "{},{},{},{},{},{}",
@@ -83,24 +97,32 @@ fn write_missed_csv<W: Write>(w: &mut W, results: &MatchResults) -> Result<usize
     }
 
     w.flush().map_err(|e| format!("Flush error: {e}"))?;
-    Ok(results.missed.len())
+    Ok(rows(&results.missed, indices).len())
 }
 
-pub fn export_missed_csv(path: &Path, results: &MatchResults) -> Result<usize, String> {
+pub fn export_missed_csv(
+    path: &Path,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     let file =
         File::create(path).map_err(|e| format!("Failed to create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    write_missed_csv(&mut w, results)
+    write_missed_csv(&mut w, results, indices)
 }
 
-fn write_coverage_csv<W: Write>(w: &mut W, results: &MatchResults) -> Result<usize, String> {
+fn write_coverage_csv<W: Write>(
+    w: &mut W,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     writeln!(
         w,
         "Locus,MatchedAlleles,MissedAlleles,TotalAlleles,CoveragePct"
     )
     .map_err(|e| format!("Write error: {e}"))?;
 
-    for c in &results.locus_coverage {
+    for c in rows(&results.locus_coverage, indices) {
         writeln!(
             w,
             "{},{},{},{},{:.2}",
@@ -114,19 +136,27 @@ fn write_coverage_csv<W: Write>(w: &mut W, results: &MatchResults) -> Result<usi
     }
 
     w.flush().map_err(|e| format!("Flush error: {e}"))?;
-    Ok(results.locus_coverage.len())
+    Ok(rows(&results.locus_coverage, indices).len())
 }
 
-pub fn export_coverage_csv(path: &Path, results: &MatchResults) -> Result<usize, String> {
+pub fn export_coverage_csv(
+    path: &Path,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     let file =
         File::create(path).map_err(|e| format!("Failed to create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    write_coverage_csv(&mut w, results)
+    write_coverage_csv(&mut w, results, indices)
 }
 
-fn write_amplicons_fasta<W: Write>(w: &mut W, results: &MatchResults) -> Result<usize, String> {
+fn write_amplicons_fasta<W: Write>(
+    w: &mut W,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     let mut count = 0usize;
-    for h in &results.hits {
+    for h in rows(&results.hits, indices) {
         if let Some(rec) = results.db.records.get(h.allele_index)
             && h.end <= rec.sequence.len()
             && h.start < h.end
@@ -167,11 +197,15 @@ fn write_amplicons_fasta<W: Write>(w: &mut W, results: &MatchResults) -> Result<
     Ok(count)
 }
 
-pub fn export_amplicons_fasta(path: &Path, results: &MatchResults) -> Result<usize, String> {
+pub fn export_amplicons_fasta(
+    path: &Path,
+    results: &MatchResults,
+    indices: Option<&[usize]>,
+) -> Result<usize, String> {
     let file =
         File::create(path).map_err(|e| format!("Failed to create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(file);
-    write_amplicons_fasta(&mut w, results)
+    write_amplicons_fasta(&mut w, results, indices)
 }
 
 #[cfg(test)]
@@ -222,31 +256,70 @@ TTTTTTTTTTTTTTTTTTTTTTTTTTTTTT
     }
 
     #[test]
+    fn scoped_exports() {
+        let res = sample_results();
+        let mut out = Vec::new();
+        assert_eq!(
+            write_hits_delimited(&mut out, &res, Some(&[1]), ',').unwrap(),
+            1
+        );
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .lines()
+                .nth(1)
+                .unwrap()
+                .starts_with("CustomSeq,")
+        );
+        assert_eq!(
+            write_amplicons_fasta(&mut Vec::new(), &res, Some(&[0])).unwrap(),
+            1
+        );
+        assert_eq!(
+            write_missed_csv(&mut Vec::new(), &res, Some(&[])).unwrap(),
+            0
+        );
+        let mut out = Vec::new();
+        assert_eq!(
+            write_coverage_csv(&mut out, &res, Some(&[1, 0])).unwrap(),
+            2
+        );
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .lines()
+                .nth(1)
+                .unwrap()
+                .starts_with("CustomSeq,")
+        );
+    }
+
+    #[test]
     fn test_export_formats() {
         let res = sample_results();
 
         let mut csv_buf = Vec::new();
-        let hit_cnt = write_hits_delimited(&mut csv_buf, &res, ',').unwrap();
+        let hit_cnt = write_hits_delimited(&mut csv_buf, &res, None, ',').unwrap();
         assert_eq!(hit_cnt, 2);
         let csv = String::from_utf8(csv_buf).unwrap();
         assert!(csv.starts_with("Allele,Accession,Locus,Start,End,Length,"));
         assert!(csv.contains("A*01:01,HLA:HLA00001,A,0,30,30,0,0,0,ATGGCCGTCA,CTGGTCCCAA"));
 
         let mut miss_buf = Vec::new();
-        let miss_cnt = write_missed_csv(&mut miss_buf, &res).unwrap();
+        let miss_cnt = write_missed_csv(&mut miss_buf, &res, None).unwrap();
         assert_eq!(miss_cnt, 1);
         let miss = String::from_utf8(miss_buf).unwrap();
         assert!(miss.contains("A*01:02,HLA:HLA00002,A,Neither primer bound,0,0"));
 
         let mut cov_buf = Vec::new();
-        let cov_cnt = write_coverage_csv(&mut cov_buf, &res).unwrap();
+        let cov_cnt = write_coverage_csv(&mut cov_buf, &res, None).unwrap();
         assert_eq!(cov_cnt, 2);
         let cov = String::from_utf8(cov_buf).unwrap();
         assert!(cov.contains("A,1,1,2,50.00"));
         assert!(cov.contains("CustomSeq,1,0,1,100.00"));
 
         let mut fa_buf = Vec::new();
-        let fa_cnt = write_amplicons_fasta(&mut fa_buf, &res).unwrap();
+        let fa_cnt = write_amplicons_fasta(&mut fa_buf, &res, None).unwrap();
         assert_eq!(fa_cnt, 2);
         let fa = String::from_utf8(fa_buf).unwrap();
         assert!(fa.contains(">A*01:01 HLA:HLA00001 start=0 end=30 len=30 fwd_mm=0 rev_mm=0\n"));
