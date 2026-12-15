@@ -1,61 +1,113 @@
 # HLA PCR Match
 
 [![CI](https://github.com/pmpcosta/hla-pcr-match/actions/workflows/ci.yml/badge.svg)](https://github.com/pmpcosta/hla-pcr-match/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/pmpcosta/hla-pcr-match)](https://github.com/pmpcosta/hla-pcr-match/releases/latest)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-A fast, standalone Rust desktop GUI for **in-silico PCR primer matching** against the official **IPD-IMGT/HLA** human allele database (and any custom FASTA or IPD-MHC file), modeled after the [IPD-MHC Primer Match](https://www.ebi.ac.uk/ipd/mhc/primer/match/) web tool.
-
-## Features
-
-- **Exact IPD-MHC Primer Match form & semantics:**
-  - **Specific sequences required** — comma- or newline-separated loci, alleles, or accessions (e.g. `HLA-A`, `A`, `DRB1*15:01`, `B*07`, `MICA`, `HLA:HLA00001`), or leave empty to search all loci
-  - **Forward primer (5'→3') & Reverse primer** — full IUPAC degeneracy codes (`R, Y, S, W, K, M, B, D, H, V, N`), automatic stripping of optional `5'-` / `-3'` wrappers, live length/degeneracy readout, and live reverse-complement preview
-  - **Type** — switch between `CDS database` (`hla_nuc.fasta`) and `Genomic database` (`hla_gen.fasta`, including introns & UTRs)
-  - **Options** — `End Identity` (strict 3'-end exact match, default `3`), `Max mismatches` (default `3`), and `Flip reverse` (`Yes`/`No`, default `Yes`)
-  - **Product Size** — `Min` / `Max` amplicon size bounds (`-1` = unbounded); reported `Start`/`End` coordinates are 0-based half-open (`start..end`)
-- **One-click IMGT/HLA Downloader & Local Cache:**
-  - Downloads `release_version.txt`, `hla_nuc.fasta`, and `hla_gen.fasta.zip` directly from [ANHIG/IMGTHLA](https://github.com/ANHIG/IMGTHLA) and caches them locally for offline use.
-  - Also supports loading any local `.fasta`, `.fa`, `.fna`, or `.zip` file.
-- **Analysis & Export Extras:**
-  - **Run history** saves named snapshots with settings, database source and available release information. Select two to compare settings and per-locus results. Reopening uses the saved database as a local FASTA snapshot and leaves the download cache intact. Each save stores the full database and results locally without encryption. Delete saved runs from the history window.
-  - Parallelized 4-bit IUPAC bitmask matching (`rayon`) with virtualized, sortable, filterable tables (`egui_extras`)
-  - Forward, reverse, and total mismatch counts per amplicon
-  - Interactive color-coded **Binding Site Alignment Inspector** (3'-end identity bases highlighted in green, mismatches in red) + one-click **Copy Amplicon DNA**
-  - **Results dashboard** shows full-run coverage by locus and the breakdown of missed alleles. Click a bar to filter the tables. Reason filters apply only to Missed Alleles.
-  - **Locus Coverage** breakdown (% of alleles amplified per locus)
-  - **Missed Alleles** diagnostic tab showing why each allele failed (forward unbound, reverse unbound, neither bound, invalid orientation, or product size out of range)
-  - **Export visible** keeps the current table order. **Export checked** includes only checked rows still in view. The main Export menu always exports all rows. A warning identifies results from earlier inputs or a different database.
-  - Matched-hit exports show mismatched bases in lowercase in `FwdTemplate` and `RevTemplate`. The alignment inspector and exports use the same matching rules. FASTA sequences stay unchanged.
-  - Export **Matched Hits (`.csv` / `.tsv` / `.xlsx`)**, **Missed Alleles (`.csv` / `.xlsx`)**, **Locus Coverage (`.csv` / `.xlsx`)**, and **Amplicon Sequences (`.fasta`)**
+HLA PCR Match is a desktop app for comparing PCR primers against the IPD-IMGT/HLA allele database or a local FASTA file. Review predicted matches, inspect mismatches, and see which alleles were missed. Once a database is available locally, you can work offline.
 
 ## Download
 
-Pre-built standalone binaries for Windows, macOS, and Linux are published on the [GitHub Releases](https://github.com/pmpcosta/hla-pcr-match/releases) page whenever a version tag (`v*`) is pushed.
+Choose an archive from the [latest GitHub release](https://github.com/pmpcosta/hla-pcr-match/releases/latest). Extract it before running the application.
 
-## Build from Source
+| Platform | Archive | Application |
+| --- | --- | --- |
+| Windows x64 | `hla-pcr-match-windows-x86_64.zip` | `hla-pcr-match.exe` |
+| macOS on Apple silicon | `hla-pcr-match-macos-aarch64.tar.gz` | `hla-pcr-match` |
+| Linux x64 | `hla-pcr-match-linux-x86_64.tar.gz` | `hla-pcr-match` |
 
-Requires Rust (edition 2024 / Rust 1.85+).
+## What's new in 0.2.0
+
+- [Results dashboard](#explore-results) — Click a coverage or missed-allele bar to open the corresponding results.
+- [Export options](#export-results) — Save all, visible, or checked rows. Excel workbooks include filters and frozen headers. Matched-hit tables show mismatched bases in lowercase.
+- [Run history](#save-and-compare-runs) — Save named runs, reopen them offline, and compare two runs side by side.
+
+## Get started
+
+1. Choose **Download IMGT/HLA** and download the CDS database for the built-in example. The app caches downloads locally. For your own data, choose **Open FASTA** and select a `.fasta`, `.fa`, `.fna`, or ZIP file containing FASTA data.
+2. Click **Example** to load the sample HLA-A query, or enter your own forward and reverse primers. The example switches to the IMGT/HLA CDS database.
+3. Click **Submit** or press **Ctrl+Enter** (**Cmd+Enter** on macOS).
+4. Select a match to inspect its binding sites, or open **Results dashboard** for an overview.
+
+### Search settings
+
+The form follows the [IPD-MHC Primer Match](https://www.ebi.ac.uk/ipd/mhc/primer/match/) layout.
+
+| Field | How it works |
+| --- | --- |
+| Specific sequences required | Enter loci, alleles, or accessions separated by commas or newlines. Examples include `HLA-A`, `DRB1*15:01`, and `HLA:HLA00001`. Leave blank to search all records. |
+| Forward and reverse primers | Accept IUPAC ambiguity codes and optional `5'-` and `-3'` wrappers. The form shows length, degeneracy, and a reverse-complement preview. |
+| Type | Choose CDS for coding sequences or Genomic for sequences that include introns and untranslated regions. |
+| End Identity | Number of bases at each primer’s 3′ end that must match. Default is `3`. |
+| Max mismatches | Maximum mismatches across each primer. Default is `3`. |
+| Flip reverse | **Yes** by default. Enter the reverse primer in 5′ to 3′ order and the app reverse-complements it for the search. |
+| Product Size | Minimum and maximum product length in base pairs. Set either bound to `-1` to leave it open. |
+
+## Explore results
+
+**Matches** lists one row per reported amplicon. One allele can have multiple rows, so the amplicon count can exceed the number of matched alleles. Coordinates are zero-based, with an inclusive start and exclusive end. The alignment inspector highlights mismatches in red and the end-identity region in green. Use **Copy Amplicon DNA** to copy the selected sequence.
+
+**Locus Coverage** shows the share of searched alleles with at least one match at each locus. **Missed Alleles** shows whether one or both primers failed to bind, the sites were in the wrong order, or the product fell outside the size limits.
+
+**Results dashboard** summarizes the full run. Selecting a bar replaces the current filters. A locus bar filters by exact locus. A reason bar filters only **Missed Alleles**. Use **Clear chart filter** to remove the chart selection.
+
+The app reports up to 64 amplicons per allele and warns when results are truncated. If you change the inputs or database after a search, a warning reminds you that the displayed results and exports still belong to the previous run.
+
+## Export results
+
+| Menu | Rows included |
+| --- | --- |
+| **Export** | All rows for the chosen output, regardless of filters |
+| **Export visible** | All rows matching the active table’s filters, including rows outside the viewport, in the current sort order |
+| **Export checked** | Only checked rows that still match the active filters, in the current sort order |
+
+Checking rows for export is independent of selecting a match for the alignment inspector.
+
+| Output | Formats |
+| --- | --- |
+| Matched Hits | CSV, TSV, Excel (.xlsx) |
+| Missed Alleles | CSV, Excel (.xlsx) |
+| Locus Coverage | CSV, Excel (.xlsx) |
+| Amplicon Sequences | FASTA |
+
+In matched-hit tables, lowercase letters in `FwdTemplate` and `RevTemplate` identify mismatched template bases. Both columns follow the sense strand. FASTA exports preserve the sequence without mismatch annotations.
+
+## Save and compare runs
+
+1. Open **Run history**, enter a name, and click **Save displayed results**.
+2. Check two saved runs to compare database sources, settings, totals, and per-locus results. Differences appear in bold.
+3. Choose **Reopen** to restore the saved settings and results. The saved database opens as a local snapshot, leaving the download cache intact.
+
+**Storage and privacy** — Each snapshot includes the entire database, inputs, and results. Files are compressed and stored locally without encryption. The history window shows the storage folder. Use **Delete** and **Confirm delete** to remove a saved run.
+
+## Build from source
+
+Use the current stable Rust toolchain with Cargo. On Debian or Ubuntu, install the GUI development packages first.
 
 ```bash
-cargo build --release
+sudo apt-get update
+sudo apt-get install -y \
+  libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libxkbcommon-dev libxkbcommon-x11-0
 ```
 
-On Linux (Debian/Ubuntu), install the native GUI/file-dialog development packages first:
+From the repository root, run the tests and build the application.
 
 ```bash
-sudo apt-get update && sudo apt-get install -y \
-  libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+cargo test --locked
+cargo build --release --locked
 ```
 
-Run tests:
+The executable is in `target/release/`. To run the same formatting and lint checks as CI, use the following commands.
 
 ```bash
-cargo test
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked -- -D warnings
 ```
 
-## Data Attribution
+## Data attribution
 
-Human HLA sequence files downloaded by this tool come from the official [IPD-IMGT/HLA Database](https://www.ebi.ac.uk/ipd/imgt/hla/) GitHub mirror ([ANHIG/IMGTHLA](https://github.com/ANHIG/IMGTHLA)), maintained by the Anthony Nolan HLA Informatics Group and EMBL-EBI. Please cite IPD-IMGT/HLA when using its data in publications.
+The app downloads human HLA sequences from the [ANHIG/IMGTHLA GitHub mirror](https://github.com/ANHIG/IMGTHLA) of the [IPD-IMGT/HLA Database](https://www.ebi.ac.uk/ipd/imgt/hla/), maintained by the Anthony Nolan HLA Informatics Group and EMBL-EBI. Please cite IPD-IMGT/HLA when using its data in publications.
 
 ## License
 
